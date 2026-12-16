@@ -29,7 +29,43 @@
         button:hover { background:#8b4966; }
         button:disabled { opacity:.53; cursor:not-allowed; }
         .submit { margin-top:16px; }
-        .scroll { overflow-x:auto; }
+        /* User List: independent table scrolling. */
+        .scroll {
+            overflow:auto;
+            min-height:0;
+            border:1px solid var(--border);
+            border-radius:8px 8px 0 0;
+        }
+        .account-list-panel {
+            display:flex;
+            flex-direction:column;
+        }
+        .account-list-panel .scroll {
+            flex:1 1 auto;
+        }
+        .account-list-panel thead th {
+            position:sticky;
+            top:0;
+            z-index:2;
+            background:#fbf7f3;
+            box-shadow:0 1px 0 var(--border);
+        }
+        .account-list-footer {
+            flex-shrink:0;
+            padding:10px 12px;
+            border:1px solid var(--border);
+            border-top:0;
+            border-radius:0 0 8px 8px;
+            background:#fbf7f3;
+        }
+        .account-list-panel table {
+            border-collapse:separate;
+            border-spacing:0;
+        }
+        .account-list-panel .scroll:focus-visible {
+            outline:2px solid var(--coral);
+            outline-offset:2px;
+        }
         table { width:100%; border-collapse:collapse; min-width:700px; }
         th,td { padding:11px 10px; text-align:left; border-bottom:1px solid var(--border); vertical-align:middle; }
         th { color:var(--berry); font-size:13px; }
@@ -40,17 +76,152 @@
         .feedback.error { color:#9b2931; }
         @media (max-width:700px) { .grid { grid-template-columns:1fr; } .panel { padding:17px; } }
         @include('auth.partials.kfos-stage-security-css')
+
+        /* User Management header: CDR-0526. */
+        .kfos-content .um-page-header {
+            display:flex;
+            justify-content:space-between;
+            align-items:flex-start;
+            gap:16px;
+        }
+
+        .um-header-main {
+            min-width:0;
+        }
+
+        .um-header-context {
+            display:flex;
+            flex-direction:column;
+            align-items:flex-end;
+            text-align:right;
+            gap:5px;
+            padding-top:4px;
+        }
+
+        .um-breadcrumb {
+            font-size:11px;
+            font-weight:600;
+            letter-spacing:.04em;
+            color:#78808d;
+        }
+
+        .um-admin-label {
+            font-size:11px;
+            font-weight:700;
+            letter-spacing:.04em;
+            color:#8f3555;
+        }
+
+        @media (max-width:700px) {
+            .kfos-content .um-page-header {
+                flex-wrap:wrap;
+                gap:10px;
+            }
+
+            .um-header-context {
+                width:100%;
+                padding-top:0;
+            }
+        }
+
+        /* UM-03E.3B: independent account status presentation */
+        .um-status-stack {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 3px;
+            min-width: 145px;
+            text-align: left;
+        }
+
+        .um-status-primary {
+            font-size: 13px;
+            font-weight: 700;
+        }
+
+        .um-status-active {
+            color: #247348;
+        }
+
+        .um-status-inactive {
+            color: #9b2931;
+        }
+
+        .um-status-detail {
+            font-size: 12px;
+            line-height: 1.4;
+            color: #667085;
+            font-weight: 400;
+        }
+
+        .um-status-restricted {
+            color: #9b2931;
+            font-weight: 650;
+        }
+
+
+        /* UM-05: User List View action. */
+        .um-account-actions {
+            display:flex;
+            flex-wrap:wrap;
+            align-items:center;
+            gap:8px;
+        }
+
+        .um-account-actions form {
+            margin:0;
+        }
+
+        .um-view-action {
+            display:inline-flex;
+            align-items:center;
+            justify-content:center;
+            padding:7px 11px;
+            border:1px solid var(--berry);
+            border-radius:8px;
+            color:var(--berry);
+            background:white;
+            font-size:13px;
+            font-weight:650;
+            text-decoration:none;
+        }
+
+        .um-view-action:hover {
+            background:var(--rose);
+        }
+
+        .um-view-action:focus-visible {
+            outline:2px solid var(--coral);
+            outline-offset:2px;
+        }
+
     </style>
 </head>
 <body>
 <div class="kfos-layout">
 @include('auth.partials.kfos-stage-security-sidebar')
 <div class="kfos-content">
-<header>
-    <div class="eyebrow">K-FOS · Local development preview</div>
-    <h1>User Management</h1>
-    <div class="small" style="color:#f4e8ed">SECURITY / USER MANAGEMENT · Local design integration preview</div>
-    <div><a href="{{ url('/kfos-auth-stage/ui/home') }}">Return to K-FOS home</a></div>
+<header class="um-page-header">
+    <div class="um-header-main">
+        <div class="eyebrow">K-FOS · Local development preview</div>
+        <h1>User Management</h1>
+        <div>
+            <a href="{{ url('/kfos-auth-stage/ui/home') }}">
+                Return to K-FOS home
+            </a>
+        </div>
+    </div>
+
+    <div class="um-header-context">
+        <div class="um-breadcrumb">
+            SECURITY / USER MANAGEMENT
+        </div>
+        @if ($isAdministrator)
+            <div class="um-admin-label">
+                SYSTEM ADMINISTRATOR VIEW
+            </div>
+        @endif
+    </div>
 </header>
 <main>
     <div class="note" role="note">
@@ -63,7 +234,7 @@
     <div class="kfos-page-actions"><a class="kfos-button-link" href="{{ route('kfos.security.users.ui.create') }}">Create Employee Login</a></div>
     @endif
 
-    <section class="panel" aria-labelledby="accounts-heading">
+    <section class="panel account-list-panel" aria-labelledby="accounts-heading">
         <h2 id="accounts-heading">Employee Login Accounts</h2>
         <p class="small">Showing up to 50 matching accounts for this restricted preview. Universal administrator accounts are hidden from delegated account-status editors.</p>
         <form id="kfos-account-filter" class="filter-grid" method="get" action="{{ url('/kfos/security/ui/users') }}" role="search">
@@ -75,15 +246,45 @@
             </select></div>
             <button type="submit">Apply filter</button>
         </form>
-        <div class="scroll"><table>
-            <thead><tr><th>Employee ID</th><th>Name</th><th>Position</th><th>Role</th><th>Login status</th><th>Action</th></tr></thead>
+        <div class="scroll"
+             tabindex="0"
+             role="region"
+             aria-labelledby="accounts-heading">
+            <table>
+            <thead><tr><th>Employee ID</th><th>Name</th><th>Position</th><th>Role</th><th scope="col">Login Account Status</th><th>Action</th></tr></thead>
             <tbody>
             @forelse ($users as $user)
                 <tr>
-                    <td>{{ $user->login_id }}</td><td>{{ $user->name }}</td><td>{{ $user->position }}</td>
+                    <td>{{ $user->official_employee_id }}</td><td>{{ $user->employee_name }}</td><td>{{ $user->position }}</td>
                     <td>{{ $user->universal_admin_id ? 'System Administrator' : ($user->role_name ?: 'Not assigned') }}</td>
-                    <td class="status">{{ $user->is_active ? 'Active' : 'Inactive' }}</td>
+                    <td class="status">
+                        <div class="um-status-stack">
+                            <span class="um-status-primary {{ $user->is_active ? 'um-status-active' : 'um-status-inactive' }}">
+                                {{ $user->is_active ? 'Active' : 'Inactive' }}
+                            </span>
+
+                            <span class="um-status-detail">
+                                Employment: {{ $user->employment_is_active ? 'Active' : 'Inactive' }}
+                            </span>
+
+                            @if ($isAdministrator)
+                                @if ($user->login_security_state_user_id === null)
+                                    <span class="um-status-detail">No recorded restriction</span>
+                                @elseif ($user->login_restricted_at !== null)
+                                    <span class="um-status-detail um-status-restricted">Login restricted</span>
+                                @else
+                                    <span class="um-status-detail">Not restricted</span>
+                                @endif
+                            @endif
+                        </div>
+                    </td>
                     <td>
+                        <div class="um-account-actions">
+                            <a class="um-view-action"
+                               href="{{ route('kfos.security.users.ui.show', ['user' => $user->id]) }}"
+                               aria-label="View employee {{ $user->official_employee_id }}">
+                                View
+                            </a>
                         @if ((int)$user->id === $actorId)
                             <span class="small">Own account — no self-deactivation</span>
                         @else
@@ -93,6 +294,7 @@
                                 <button type="submit" class="action">{{ $user->is_active ? 'Deactivate' : 'Reactivate' }}</button>
                             </form>
                         @endif
+                        </div>
                     </td>
                 </tr>
             @empty
@@ -100,11 +302,54 @@
             @endforelse
             </tbody>
         </table></div>
+        <div class="account-list-footer small">
+            {{ count($users) }} account(s) displayed
+        </div>
         <p id="status-feedback" class="feedback" role="status" aria-live="polite"></p>
     </section>
 </main>
 </div>
 </div>
+<script>
+(() => {
+    'use strict';
+
+    // Fit the row viewport to available screen space.
+    const panel = document.querySelector('.account-list-panel');
+    const viewport = panel.querySelector('.scroll');
+    const footer = panel.querySelector('.account-list-footer');
+    const feedback = document.getElementById('status-feedback');
+
+    const fitAccountViewport = () => {
+        const panelStyle = window.getComputedStyle(panel);
+        const feedbackStyle = window.getComputedStyle(feedback);
+
+        const bottomSpace =
+            footer.getBoundingClientRect().height +
+            feedback.getBoundingClientRect().height +
+            (parseFloat(feedbackStyle.marginTop) || 0) +
+            (parseFloat(feedbackStyle.marginBottom) || 0) +
+            (parseFloat(panelStyle.paddingBottom) || 0) +
+            24;
+
+        const available = window.innerHeight -
+            viewport.getBoundingClientRect().top -
+            bottomSpace;
+
+        viewport.style.maxHeight =
+            Math.max(180, Math.floor(available)) + 'px';
+    };
+
+    fitAccountViewport();
+    window.addEventListener('resize', fitAccountViewport);
+
+    if ('ResizeObserver' in window) {
+        const observer = new ResizeObserver(fitAccountViewport);
+        observer.observe(footer);
+        observer.observe(feedback);
+    }
+})();
+</script>
 <script>
 (() => {
     'use strict';

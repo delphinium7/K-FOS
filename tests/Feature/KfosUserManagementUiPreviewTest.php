@@ -89,7 +89,7 @@ final class KfosUserManagementUiPreviewTest extends TestCase
         ]);
     }
 
-    public function test_genuine_administrator_can_see_add_user_and_csrf_fields(): void
+    public function test_genuine_administrator_can_see_disabled_add_user_preview(): void
     {
         $admin = $this->account(true);
         $roleId = DB::table('kfos_roles')->insertGetId([
@@ -107,8 +107,11 @@ final class KfosUserManagementUiPreviewTest extends TestCase
         $this->get(self::CREATE_URL)->assertOk()
             ->assertSee('Create Employee Login')
             ->assertSee('T5AK Active Role')
-            ->assertSee('name="_token"', false)
-            ->assertSee('kfos/security/users', false);
+            ->assertSee('Account creation unavailable')
+            ->assertSee('Save User')
+            ->assertSee('id="username"', false)
+            ->assertDontSee('name="_token"', false)
+            ->assertDontSee('Synthetic-5AK-Password-2026!');
         $this->assertGreaterThan(0, $roleId);
     }
 
@@ -214,5 +217,752 @@ final class KfosUserManagementUiPreviewTest extends TestCase
         $this->login($this->account(true));
         app()->detectEnvironment(fn () => 'production');
         $this->get(self::URL)->assertNotFound();
+    }
+
+    // UM-REC-04B.3F: equivalent source-level reconstruction.
+    // Employee Master identity is assigned at fixture creation.
+    // No existing Employee ID is subsequently modified.
+    private function authoritativeIdentityFixture(): array
+    {
+        $suffix = strtoupper(Str::random(12));
+        $officialId = 'UMID_'.$suffix;
+        $loginId = 'UMLOGIN_'.$suffix;
+        $officialName = 'Master Name '.$suffix;
+        $accountName = 'Legacy Account '.$suffix;
+        $position = 'Master Position '.$suffix;
+
+        $employeePk = DB::table('employees')->insertGetId([
+            'employee_id' => $officialId,
+            'name' => $officialName,
+            'position' => $position,
+            'is_active' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $user = new User();
+        $user->forceFill([
+            'employee_id' => $employeePk,
+            'login_id' => $loginId,
+            'name' => $accountName,
+            'email' => null,
+            'password' => Hash::make('Synthetic-5AK-Password-2026!'),
+            'is_active' => true,
+            'is_system_admin' => false,
+            'is_development_only' => false,
+            'session_version' => 1,
+        ])->save();
+
+        return [
+            'user' => $user,
+            'official_id' => $officialId,
+            'official_name' => $officialName,
+            'login_id' => $loginId,
+            'account_name' => $accountName,
+            'position' => $position,
+        ];
+    }
+
+    public function test_list_displays_authoritative_employee_identity(): void
+    {
+        $admin = $this->account(true);
+        $target = $this->authoritativeIdentityFixture();
+
+        $this->login($admin);
+
+        $this->get(self::URL.'?q='.urlencode($target['official_id']))
+            ->assertOk()
+            ->assertSee('<td>'.e($target['official_id']).'</td>', false)
+            ->assertSee('<td>'.e($target['official_name']).'</td>', false)
+            ->assertDontSee('<td>'.e($target['login_id']).'</td>', false)
+            ->assertDontSee('<td>'.e($target['account_name']).'</td>', false);
+    }
+
+    public function test_employee_id_search_uses_employee_master(): void
+    {
+        $admin = $this->account(true);
+        $target = $this->authoritativeIdentityFixture();
+
+        $this->login($admin);
+
+        $this->get(self::URL.'?q='.urlencode(strtolower($target['official_id'])))
+            ->assertOk()
+            ->assertSee('<td>'.e($target['official_id']).'</td>', false);
+
+        $this->get(self::URL.'?q='.urlencode($target['login_id']))
+            ->assertOk()
+            ->assertSee('No eligible accounts found.')
+            ->assertDontSee('<td>'.e($target['official_id']).'</td>', false);
+    }
+
+    public function test_employee_name_search_uses_employee_master(): void
+    {
+        $admin = $this->account(true);
+        $target = $this->authoritativeIdentityFixture();
+
+        $this->login($admin);
+
+        $this->get(self::URL.'?q='.urlencode(strtolower($target['official_name'])))
+            ->assertOk()
+            ->assertSee('<td>'.e($target['official_name']).'</td>', false)
+            ->assertSee('<td>'.e($target['official_id']).'</td>', false);
+
+        $this->get(self::URL.'?q='.urlencode($target['account_name']))
+            ->assertOk()
+            ->assertSee('No eligible accounts found.')
+            ->assertDontSee('<td>'.e($target['official_id']).'</td>', false);
+    }
+
+    public function test_employee_position_search_remains_available(): void
+    {
+        $admin = $this->account(true);
+        $target = $this->authoritativeIdentityFixture();
+
+        $this->login($admin);
+
+        $this->get(self::URL.'?q='.urlencode(strtolower($target['position'])))
+            ->assertOk()
+            ->assertSee('<td>'.e($target['official_id']).'</td>', false)
+            ->assertSee('<td>'.e($target['position']).'</td>', false);
+    }
+
+    public function test_administrator_header_label_is_conditional(): void
+    {
+        $admin = $this->account(true);
+        $delegate = $this->account();
+        $this->grantStatusPermission($delegate);
+
+        $this->login($admin);
+
+        $this->get(self::URL)
+            ->assertOk()
+            ->assertSee('SECURITY / USER MANAGEMENT')
+            ->assertSee('SYSTEM ADMINISTRATOR VIEW');
+
+        $this->login($delegate);
+
+        $this->get(self::URL)
+            ->assertOk()
+            ->assertSee('SECURITY / USER MANAGEMENT')
+            ->assertDontSee('SYSTEM ADMINISTRATOR VIEW');
+    }
+
+    // UM-03E.4B: independent status regression coverage.
+    // Synthetic fixtures only; these tests do not approve
+    // or exercise new account lifecycle operations.
+
+    private function independentStatusFixture(
+        bool $accountActive,
+        bool $employmentActive,
+        string $securityState,
+        ?string $position = null
+    ): User {
+        $target = $this->account();
+
+        DB::table('users')->where('id', $target->id)
+            ->update(['is_active' => $accountActive]);
+
+        $employeeValues = ['is_active' => $employmentActive];
+
+        if ($position !== null) {
+            $employeeValues['position'] = $position;
+        }
+
+        DB::table('employees')->where('id', $target->employee_id)
+            ->update($employeeValues);
+
+        $this->assertContains(
+            $securityState,
+            ['missing', 'restricted', 'unrestricted']
+        );
+
+        if ($securityState !== 'missing') {
+            $restricted = $securityState === 'restricted';
+
+            DB::table('kfos_login_security_states')->insert([
+                'user_id' => $target->id,
+                'failed_attempts' => $restricted ? 5 : 0,
+                'restricted_at' => $restricted ? now() : null,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+
+        return $target->refresh();
+    }
+
+    private function statusRow($response, User $target): string
+    {
+        $response->assertOk();
+
+        $matched = preg_match_all(
+            '~<tr\b[^>]*>.*?</tr>~is',
+            $response->getContent(),
+            $rows
+        );
+
+        $this->assertNotFalse($matched);
+
+        $identity = '<td>'.e($target->login_id).'</td>';
+
+        $matchingRows = array_values(array_filter(
+            $rows[0],
+            fn ($row) => str_contains($row, $identity)
+        ));
+
+        $this->assertCount(1, $matchingRows);
+
+        return $matchingRows[0];
+    }
+
+    private function assertIndependentStatus(
+        string $row,
+        bool $accountActive,
+        bool $employmentActive,
+        ?string $restriction
+    ): void {
+        $accountClass = $accountActive
+            ? 'um-status-active'
+            : 'um-status-inactive';
+
+        $accountText = $accountActive ? 'Active' : 'Inactive';
+
+        $this->assertMatchesRegularExpression(
+            '~class="um-status-primary '.$accountClass
+                .'">\s*'.$accountText.'\s*</span>~',
+            $row
+        );
+
+        $this->assertStringContainsString(
+            'Employment: '.($employmentActive ? 'Active' : 'Inactive'),
+            $row
+        );
+
+        foreach ([
+            'No recorded restriction',
+            'Login restricted',
+            'Not restricted',
+        ] as $label) {
+            if ($label === $restriction) {
+                $this->assertStringContainsString($label, $row);
+            } else {
+                $this->assertStringNotContainsString($label, $row);
+            }
+        }
+    }
+
+    public function test_active_account_without_recorded_security_state(): void
+    {
+        $admin = $this->account(true);
+        $target = $this->independentStatusFixture(true, true, 'missing');
+
+        $this->login($admin);
+
+        $response = $this->get(
+            self::URL.'?q='.urlencode($target->login_id)
+        );
+
+        $response->assertOk()
+            ->assertSee('Login Account Status');
+
+        $this->assertIndependentStatus(
+            $this->statusRow($response, $target),
+            true,
+            true,
+            'No recorded restriction'
+        );
+    }
+
+    public function test_active_account_can_display_login_restriction_separately(): void
+    {
+        $admin = $this->account(true);
+        $target = $this->independentStatusFixture(true, true, 'restricted');
+
+        $this->login($admin);
+
+        $response = $this->get(
+            self::URL.'?q='.urlencode($target->login_id)
+        );
+
+        $this->assertIndependentStatus(
+            $this->statusRow($response, $target),
+            true,
+            true,
+            'Login restricted'
+        );
+    }
+
+    public function test_inactive_employment_and_account_with_unrestricted_state(): void
+    {
+        $admin = $this->account(true);
+        $target = $this->independentStatusFixture(false, false, 'unrestricted');
+
+        $this->login($admin);
+
+        $response = $this->get(
+            self::URL.'?q='.urlencode($target->login_id)
+        );
+
+        $this->assertIndependentStatus(
+            $this->statusRow($response, $target),
+            false,
+            false,
+            'Not restricted'
+        );
+    }
+
+    public function test_inactive_account_retains_independent_login_restriction(): void
+    {
+        $admin = $this->account(true);
+        $target = $this->independentStatusFixture(false, false, 'restricted');
+
+        $this->login($admin);
+
+        $response = $this->get(
+            self::URL.'?q='.urlencode($target->login_id)
+        );
+
+        $this->assertIndependentStatus(
+            $this->statusRow($response, $target),
+            false,
+            false,
+            'Login restricted'
+        );
+    }
+
+    public function test_provisional_delegate_view_omits_login_restriction_data(): void
+    {
+        $delegate = $this->account();
+        $this->grantStatusPermission($delegate);
+
+        $target = $this->independentStatusFixture(true, true, 'restricted');
+
+        $this->login($delegate);
+
+        $response = $this->get(
+            self::URL.'?q='.urlencode($target->login_id)
+        );
+
+        $response->assertOk()
+            ->assertViewHas('isAdministrator', false);
+
+        $this->assertIndependentStatus(
+            $this->statusRow($response, $target),
+            true,
+            true,
+            null
+        );
+
+        $records = $response->viewData('users');
+
+        $record = $records->first(
+            fn ($item) => (int) $item->id === (int) $target->id
+        );
+
+        $this->assertNotNull($record);
+
+        $this->assertFalse(
+            property_exists($record, 'login_security_state_user_id')
+        );
+
+        $this->assertFalse(
+            property_exists($record, 'login_restricted_at')
+        );
+    }
+
+    public function test_active_filter_uses_account_status_not_login_restriction(): void
+    {
+        $admin = $this->account(true);
+        $position = 'UM Status Filter '.strtoupper(Str::random(12));
+
+        $active = $this->independentStatusFixture(
+            true, true, 'restricted', $position
+        );
+
+        $inactive = $this->independentStatusFixture(
+            false, true, 'unrestricted', $position
+        );
+
+        $this->login($admin);
+
+        $all = $this->get(
+            self::URL.'?status=all&q='.urlencode($position)
+        );
+
+        $this->statusRow($all, $active);
+        $this->statusRow($all, $inactive);
+
+        $response = $this->get(
+            self::URL.'?status=active&q='.urlencode($position)
+        );
+
+        $this->assertIndependentStatus(
+            $this->statusRow($response, $active),
+            true,
+            true,
+            'Login restricted'
+        );
+
+        $response->assertDontSee(
+            '<td>'.e($inactive->login_id).'</td>',
+            false
+        );
+    }
+
+    public function test_inactive_filter_uses_account_status_not_employment_status(): void
+    {
+        $admin = $this->account(true);
+        $position = 'UM Employment Filter '.strtoupper(Str::random(12));
+
+        $inactive = $this->independentStatusFixture(
+            false, true, 'unrestricted', $position
+        );
+
+        $active = $this->independentStatusFixture(
+            true, true, 'unrestricted', $position
+        );
+
+        $this->login($admin);
+
+        $all = $this->get(
+            self::URL.'?status=all&q='.urlencode($position)
+        );
+
+        $this->statusRow($all, $inactive);
+        $this->statusRow($all, $active);
+
+        $response = $this->get(
+            self::URL.'?status=inactive&q='.urlencode($position)
+        );
+
+        $this->assertIndependentStatus(
+            $this->statusRow($response, $inactive),
+            false,
+            true,
+            'Not restricted'
+        );
+
+        $response->assertDontSee(
+            '<td>'.e($active->login_id).'</td>',
+            false
+        );
+    }
+
+    public function test_viewing_independent_status_does_not_modify_target_records(): void
+    {
+        $admin = $this->account(true);
+        $target = $this->independentStatusFixture(false, false, 'restricted');
+
+        $snapshot = fn () => [
+            'account' => (array) DB::table('users')
+                ->where('id', $target->id)->first(),
+            'employee' => (array) DB::table('employees')
+                ->where('id', $target->employee_id)->first(),
+            'security' => (array) DB::table('kfos_login_security_states')
+                ->where('user_id', $target->id)->first(),
+            'notifications' => DB::table('kfos_login_restriction_notifications')
+                ->where('target_user_id', $target->id)
+                ->orderBy('id')->get()
+                ->map(fn ($record) => (array) $record)->all(),
+        ];
+
+        $this->login($admin);
+
+        $before = $snapshot();
+
+        $response = $this->get(
+            self::URL.'?q='.urlencode($target->login_id)
+        );
+
+        $this->assertIndependentStatus(
+            $this->statusRow($response, $target),
+            false,
+            false,
+            'Login restricted'
+        );
+
+        $this->assertSame($before, $snapshot());
+    }
+
+    // UM-04H.2: disabled Add User presentation coverage.
+    // These tests do not submit account creation requests
+    // or establish backend validation and authorization.
+
+    private function addUserPreviewHtml(): string
+    {
+        $this->login($this->account(true));
+
+        $response = $this->get(self::CREATE_URL);
+        $response->assertOk();
+
+        return $response->getContent();
+    }
+
+    private function previewControl(
+        string $html,
+        string $id
+    ): string {
+        $pattern = '~<(?:input|select)\b[^>]*\bid="'
+            .preg_quote($id, '~').'"[^>]*>~i';
+
+        $matched = preg_match_all($pattern, $html, $matches);
+
+        $this->assertSame(1, $matched);
+
+        return $matches[0][0];
+    }
+
+    public function test_add_user_employee_selection_and_readonly_particulars(): void
+    {
+        $html = $this->addUserPreviewHtml();
+
+        $search = $this->previewControl($html, 'employee_search');
+        $selection = $this->previewControl($html, 'employee_selection');
+
+        $this->assertStringContainsString(
+            'Search by Employee ID or employee name',
+            $search
+        );
+
+        foreach ([$search, $selection] as $control) {
+            $this->assertMatchesRegularExpression(
+                '~\sdisabled(?:\s|=|>)~i',
+                $control
+            );
+        }
+
+        $this->assertMatchesRegularExpression(
+            '~<select\b[^>]*id="employee_selection"[^>]*>\s*'
+                .'<option value="">Select an existing employee</option>'
+                .'\s*</select>~is',
+            $html
+        );
+
+        foreach ([
+            'employee_id',
+            'employee_name',
+            'employee_position',
+        ] as $id) {
+            $control = $this->previewControl($html, $id);
+
+            $this->assertMatchesRegularExpression(
+                '~\sreadonly(?:\s|=|>)~i',
+                $control
+            );
+
+            $this->assertDoesNotMatchRegularExpression(
+                '~\s(?:name|value|required)\s*(?:=|>|\s)~i',
+                $control
+            );
+        }
+
+        $this->assertStringContainsString(
+            'Employee particulars are read-only and must come from the selected Employee Master record.',
+            $html
+        );
+    }
+
+    public function test_add_user_username_is_independent_and_unverified(): void
+    {
+        $html = $this->addUserPreviewHtml();
+        $username = $this->previewControl($html, 'username');
+
+        foreach ([
+            'minlength="4"',
+            'maxlength="30"',
+            'pattern="[A-Za-z0-9_\-]{4,30}"',
+            'autocomplete="off"',
+        ] as $attribute) {
+            $this->assertStringContainsString(
+                $attribute,
+                $username
+            );
+        }
+
+        foreach (['required', 'disabled'] as $attribute) {
+            $this->assertMatchesRegularExpression(
+                '~\s'.$attribute.'(?:\s|=|>)~i',
+                $username
+            );
+        }
+
+        $this->assertDoesNotMatchRegularExpression(
+            '~\s(?:name|value)\s*=~i',
+            $username
+        );
+
+        $this->assertStringContainsString(
+            'Enter a Username manually, independently of the official Employee ID.',
+            $html
+        );
+
+        $this->assertStringContainsString(
+            'Username availability cannot be verified until Security backend integration is completed.',
+            $html
+        );
+    }
+
+    public function test_add_user_requires_one_initial_operational_role(): void
+    {
+        $html = $this->addUserPreviewHtml();
+        $role = $this->previewControl($html, 'role_id');
+
+        foreach (['required', 'disabled'] as $attribute) {
+            $this->assertMatchesRegularExpression(
+                '~\s'.$attribute.'(?:\s|=|>)~i',
+                $role
+            );
+        }
+
+        $this->assertDoesNotMatchRegularExpression(
+            '~\smultiple(?:\s|=|>)~i',
+            $role
+        );
+
+        $matched = preg_match(
+            '~<select\b[^>]*id="role_id"[^>]*>'
+                .'(.*?)</select>~is',
+            $html,
+            $options
+        );
+
+        $this->assertSame(1, $matched);
+
+        $this->assertStringStartsWith(
+            '<option value="">Choose an active role</option>',
+            trim($options[1])
+        );
+
+        $this->assertDoesNotMatchRegularExpression(
+            '~<option\b[^>]*\sselected(?:\s|=|>)~i',
+            $options[1]
+        );
+
+        foreach ([
+            'Select exactly one eligible active operational role for initial account creation.',
+            'Protected Security roles remain subject to authorized assignment.',
+            'Universal System Administrator membership is managed separately.',
+        ] as $guidance) {
+            $this->assertStringContainsString($guidance, $html);
+        }
+    }
+
+    public function test_add_user_password_guidance_is_not_live_validation(): void
+    {
+        $html = $this->addUserPreviewHtml();
+
+        foreach ([
+            'new_password',
+            'password_confirmation',
+        ] as $id) {
+            $control = $this->previewControl($html, $id);
+
+            foreach ([
+                'type="password"',
+                'minlength="8"',
+                'autocomplete="new-password"',
+            ] as $attribute) {
+                $this->assertStringContainsString(
+                    $attribute,
+                    $control
+                );
+            }
+
+            foreach (['required', 'disabled'] as $attribute) {
+                $this->assertMatchesRegularExpression(
+                    '~\s'.$attribute.'(?:\s|=|>)~i',
+                    $control
+                );
+            }
+
+            $this->assertDoesNotMatchRegularExpression(
+                '~\s(?:name|value)\s*=~i',
+                $control
+            );
+        }
+
+        foreach ([
+            'Minimum eight characters.',
+            'Uppercase and lowercase letters.',
+            'At least one digit.',
+            'At least one symbol.',
+            'Password confirmation must match.',
+            'Password validation is not available in this presentation preview.',
+        ] as $guidance) {
+            $this->assertStringContainsString($guidance, $html);
+        }
+    }
+
+    public function test_add_user_preview_cannot_submit_or_claim_success(): void
+    {
+        $html = $this->addUserPreviewHtml();
+
+        $matched = preg_match(
+            '~<div id="kfos-add-user"[^>]*>'
+                .'(.*?)</section>\s*</main>~is',
+            $html,
+            $preview
+        );
+
+        // Scope to the Add User controls without depending
+        // on unrelated shared sidebar forms or scripts.
+        if ($matched !== 1) {
+            $matched = preg_match(
+                '~<div id="kfos-add-user"[^>]*>'
+                    .'(.*?)</fieldset>\s*'
+                    .'<div class="um-create-actions">'
+                    .'(.*?)</div>\s*</div>\s*</section>~is',
+                $html,
+                $preview
+            );
+        }
+
+        $this->assertSame(1, $matched);
+
+        $controls = $preview[0];
+
+        $this->assertMatchesRegularExpression(
+            '~<fieldset\b[^>]*\sdisabled(?:\s|=|>)~i',
+            $controls
+        );
+
+        $this->assertMatchesRegularExpression(
+            '~<button\b(?=[^>]*type="button")'
+                .'(?=[^>]*\sdisabled(?:\s|=|>))'
+                .'[^>]*>\s*Save User\s*</button>~is',
+            $controls
+        );
+
+        $this->assertDoesNotMatchRegularExpression(
+            '~<(?:form|script)\b~i',
+            $controls
+        );
+
+        $this->assertDoesNotMatchRegularExpression(
+            '~<(?:input|select)\b[^>]*\sname\s*=~i',
+            $controls
+        );
+
+        foreach ([
+            'fetch(',
+            'FormData(',
+            'type="submit"',
+            'name="_token"',
+        ] as $forbidden) {
+            $this->assertStringNotContainsString(
+                $forbidden,
+                $controls
+            );
+        }
+
+        $this->assertStringContainsString(
+            'No account creation request can be submitted from this preview.',
+            $controls
+        );
+
+        $this->assertStringContainsString(
+            'Credentials must only be handed over manually through the approved secure channel after account creation is confirmed successful.',
+            $controls
+        );
     }
 }

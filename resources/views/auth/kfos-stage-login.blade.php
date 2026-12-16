@@ -13,8 +13,8 @@ body{background:linear-gradient(65deg,#fff7ea 15.315%,#fbeceb 60.36%,#e7a3bb 105
 .v2-spheres{position:absolute;z-index:-1;left:50%;top:50%;width:max(100%,1440px);height:max(100%,900px);transform:translate(-50%,-50%);pointer-events:none}
 .sphere-piece{position:absolute;display:block;object-fit:fill;max-width:none}
 .v2-brand{text-align:center;margin-bottom:35px}
-.v2-brand h1{font-size:36px;line-height:1.25;font-weight:600;margin:0;color:#202d3e;letter-spacing:-1px}
-.v2-brand p{font-size:13px;font-weight:500;color:#747988;margin:12px 0 0}
+.v2-brand h1{font-size:70px;line-height:1.25;font-weight:600;margin:0;color:#202d3e;letter-spacing:-1px}
+.v2-brand p{font-size:25px;font-weight:500;color:#747988;margin:12px 0 0}
 .v2-card{width:min(450px,100%);min-height:539px;padding:31px 33px 32px;background:rgba(255,255,255,.54);border:1px solid rgba(255,255,255,.9);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-radius:25px;box-shadow:0 18px 45px rgba(157,87,121,.16)}
 .v2-card h2{font-size:24px;line-height:1.4;margin:0 0 24px;font-weight:600}
 .v2-field{margin:0 0 15px}
